@@ -91,7 +91,8 @@ func fileURI(path string) string {
 // connection to a WAL database still creates the -shm and -wal files when they
 // are absent, so with no -wal — no writer, nothing uncheckpointed to miss —
 // the file is opened immutable, which needs neither. With a -wal present the
-// sidecars already exist and mode=ro creates nothing new. immutable takes no
+// sidecars are a writer's and mode=ro uses them; only where the -shm is missing,
+// as beside a copied pair, SQLite makes one. immutable takes no
 // lock either, which is why View looks again afterwards.
 func readOnlyURI(path string, wal bool) string {
 	u := fileURI(path) + "?mode=ro&_pragma=busy_timeout(5000)"

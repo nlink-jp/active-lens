@@ -54,10 +54,14 @@ network; the invariant "never add network access" stands.
 The server opens the DB read-only. It does not touch the measuring signals
 (idle, display, lock). `install`, `uninstall` and `export` are not tools.
 
-- With no DB it creates none and answers `no_data`.
+- With no DB, or one without any table, it creates none and answers `no_data`.
 - With a `-wal` it opens with `mode=ro`, without one with
   `mode=ro&immutable=1`. The latter creates no file beside the DB and works in a
-  sandbox that forbids writing.
+  sandbox that forbids writing. With the former SQLite makes a `-shm` where there
+  is a `-wal` without one (a copied pair, say). The DB itself does not change.
+- A DB that is a symlink is first resolved to the file it leads to. SQLite keeps
+  the `-wal` beside that file; looking beside the link would miss the latest
+  samples, not yet in the DB.
 - After an `immutable` read it looks again at the DB's size and modification
   time and at whether there is a `-wal`. If anything changed it drops the result
   and reads again; after three times it answers `store_unreadable`.
@@ -105,8 +109,9 @@ manual, not the time spent, and that the current state is `get_now`.
 - Answer: the totals of the period, per day and per hour of the day (24 entries),
   the resolved period (the dates and the instants they stand for), and how far
   the record reaches (`record`: the first and last sample and whether recording
-  is running). As in the CLI, a day nothing was recorded for is not among the
-  days. When the period reaches back before the record begins, or recording has
+  is running). As in the CLI, days before the first sample and after the last are not
+  among the days. Time between them without samples counts as away; whether the
+  Mac slept or recording was stopped cannot be told, and the manual says so. When the period reaches back before the record begins, or recording has
   stopped, `note` says so, so that "nothing recorded" is not read as "did not
   work".
 - At most 366 days per call.
@@ -160,7 +165,9 @@ Two more turned up while implementing, each fixed in its own commit:
   an hour off. In zones that skip midnight the search for the next boundary kept
   finding the same instant, so `timeline` and `now` never returned, and a date
   given as an argument was read as the day before. Boundaries now come from
-  `aggregate.DayStart` alone.
+  `aggregate.DayStart` alone, and a day's name from `aggregate.LogicalDay` rather
+  than from the date of that instant (where 23:00 is skipped, a day beginning at
+  23 begins on the next date).
 - Asked during the first second of a day, the period named the day before as its
   last.
 
@@ -171,6 +178,9 @@ provider of the model that agent uses. They are a record of personal conduct:
 **when somebody sat down at their desk and when they left it**. Until now the only
 ways off the machine were the user's own `export` and a `db_path` in a synced
 folder.
+
+An answer also carries when the record begins and ends, and `config_invalid` the
+path of the config file.
 
 The README's privacy section therefore says:
 

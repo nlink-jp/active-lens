@@ -303,8 +303,9 @@ labels. active-lens itself sends nothing anywhere.
 
 **If you register `active-lens mcp` with an agent**, what that agent reads goes
 to the provider of the model it runs on: the times at which you were at your
-Mac and away from it, and the totals — for the period it asked about. Without
-registering it, nothing changes. Keys, coordinates and app names cannot be in
+Mac and away from it, and the totals, for the period it asked about; with them
+when the record begins and ends. An error about the settings names the path of
+the config file. Without registering it, nothing changes. Keys, coordinates and app names cannot be in
 it, since they are never recorded. Which tools the agent may call, and whether
 it asks you first, is set in the agent.
 

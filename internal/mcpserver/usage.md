@@ -50,15 +50,18 @@ the day's boundary, not a moment anybody sat down at.
   been awake so long that the start of the work was not looked for further
   back. Pass it on to the user.
 
-While the Mac sleeps no sample is taken; that time counts as `away`. Time
-before the first sample and after the last counts as nothing.
+Time between two samples that lie far apart counts as `away`. Mostly the Mac was
+asleep or off; but recording may have been stopped while it was in use, and
+nothing tells the two apart. So a whole day of `away` may be a day that was not
+recorded. Time before the first sample and after the last counts as nothing.
 
 This server cannot start recording. The user does, in the ActiveLens app or
 with `active-lens install`.
 
 ## Tools
 
-Unknown arguments and values outside a listed set are refused, not ignored.
+Unknown arguments and values outside a listed set are refused, not ignored. An
+empty string counts as an argument left out.
 Times are RFC 3339 with an offset. Durations are whole seconds.
 
 ### `get_usage`
@@ -75,7 +78,8 @@ No arguments. Answer:
 - `session` — the **latest** session, or `null` when there is none within the
   last two days. When `open` is `false` it is over: do not present it as the
   current one. When `paused` is `true` it is open but the user is away right
-  now — a break, or the end of the day; nothing can tell yet. Further: `start`,
+  now — a break, or the end of the day; nothing can tell yet. When `recording`
+  is `false`, neither is known: they only say how long ago the last activity was. Further: `start`,
   `last_active_at`, `active_seconds`, `operating_seconds`, `present_seconds`,
   `carried_in`, and `breaks` (`start`, `end`, `seconds`).
 - `day` — the day the session is filed under (`date`) and its `active_seconds`
@@ -95,8 +99,8 @@ At most 366 days. Answer:
 - `since`, `until` — the days covered. `from`, `to` — the instants they cover;
   `to` is now when the last day is today. `tz`.
 - `total` — `operating_seconds`, `present_seconds`, `away_seconds`.
-- `days` — the same per day, with `date`. A day nothing was recorded for has no
-  entry.
+- `days` — the same per day, with `date`. A day that lies wholly before the
+  first sample or after the last has no entry.
 - `hour_of_day` — the same per local hour, 24 entries with `hour` 0 to 23,
   added up over the days of the period. Divide by the number of days for an
   average.

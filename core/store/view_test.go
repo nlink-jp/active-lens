@@ -213,3 +213,37 @@ func TestView_WhatItCannotRead(t *testing.T) {
 		t.Errorf("fn's own error came back as %v", err)
 	}
 }
+
+// SQLite keeps the -wal beside the file a link leads to, not beside the link.
+func TestView_ThroughASymlinkSeesTheWAL(t *testing.T) {
+	path, link := filepath.Join(t.TempDir(), "activity.db"), filepath.Join(t.TempDir(), "link.db")
+	addSamples(t, path, rec(100))
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	w, err := Open(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := w.Append(rec(200)); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	if err := View(context.Background(), link, countIn(&n)); err != nil || n != 2 {
+		t.Fatalf("read %d records, %v; want 2, the last still in the -wal", n, err)
+	}
+}
+
+// A file the daemon has only just created holds no record yet. It is not a
+// broken one.
+func TestView_AFileWithoutTheTableIsNoStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "activity.db")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	if err := View(context.Background(), path, countIn(&n)); !errors.Is(err, ErrNoStore) {
+		t.Errorf("got %v, want ErrNoStore", err)
+	}
+}

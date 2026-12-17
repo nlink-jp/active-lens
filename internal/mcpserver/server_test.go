@@ -204,7 +204,7 @@ func TestNow(t *testing.T) {
 	// Recording stops. The state is the last one, and the answer says so.
 	f.now = at(17, 16, 30)
 	if got = now(); got.Recording || got.State != "present" || !got.Session.Open || !got.Session.Paused ||
-		got.LastSampleAt != "2026-12-17T15:00:00+09:00" || !strings.Contains(got.Note, "recorded for 90 minutes") || !strings.Contains(got.Note, "as of last_sample_at") {
+		got.LastSampleAt != "2026-12-17T15:00:00+09:00" || !strings.Contains(got.Note, "recorded for 90 minutes") || !strings.Contains(got.Note, "still open or paused is not known") {
 		t.Errorf("stopped: %+v %+v", got, got.Session)
 	}
 	// Long enough, and nothing is left in the read that settles the session.

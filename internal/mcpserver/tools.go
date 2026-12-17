@@ -151,7 +151,7 @@ func (s *service) nowTool(ctx context.Context) (any, error) {
 	}
 	var notes []string
 	if !e.recording {
-		notes = append(notes, e.stopped(now), "state, session and day are as of last_sample_at.")
+		notes = append(notes, e.stopped(now), "state is the one of last_sample_at; session and day count nothing after it, and whether the session is still open or paused is not known.")
 	}
 	if capped {
 		notes = append(notes, cappedNote())
@@ -184,7 +184,7 @@ type reportHour struct {
 func (s *service) addReport(ms *mcptool.Server) error {
 	return mcptool.Add(ms, tool("get_report",
 		"Total the time this Mac was operated (operating), watched (present) and left (away) over a period of up to 366 days (default: the last 7): in all, per day, and per hour of the day. "+
-			"Every second counts for the day it falls in. A day that nothing was recorded for has no entry. For when work began and ended, use get_timeline.",
+			"Every second counts for the day it falls in. A day before the record begins or after its last sample has no entry; time inside it without samples counts as away. For when work began and ended, use get_timeline.",
 		periodProps()), s.report)
 }
 

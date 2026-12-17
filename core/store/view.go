@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/nlink-jp/active-lens/core/activity"
@@ -14,7 +15,7 @@ import (
 
 // What View answers when there is nothing to read from.
 var (
-	ErrNoStore    = errors.New("no record")            // the file is not there
+	ErrNoStore    = errors.New("no record")            // there is no file, or no record in it yet
 	ErrUnreadable = errors.New("record is unreadable") // it cannot be opened or read, or keeps changing
 )
 
@@ -30,12 +31,21 @@ type Reader interface {
 // viewAttempts bounds the rereads of a record that changes under View.
 const viewAttempts = 3
 
-// View calls fn with the record at path, opened to read and nothing else: no
-// file is created or changed, and the record may lie where this process cannot
-// write. fn sees one moment of it. It may be called again when the record
+// View calls fn with the record at path, opened to read and nothing else: the
+// record is not changed, and it may lie where this process cannot write. fn sees one moment of it. It may be called again when the record
 // changed while it was read without a lock; what an earlier call produced must
 // then be dropped.
 func View(ctx context.Context, path string, fn func(Reader) error) error {
+	// SQLite looks for the -wal beside the file a link leads to. Looking beside
+	// the link instead would miss it, and the latest samples with it.
+	real, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w at %s", ErrNoStore, path)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnreadable, err)
+	}
+	path = real
 	var last error
 	for range viewAttempts {
 		before, err := stateOf(path)
@@ -94,6 +104,15 @@ func viewOnce(ctx context.Context, path string, st fileState, fn func(Reader) er
 		return unreadable(err)
 	}
 	defer tx.Rollback()
+	// The daemon creates the file before the table. A file that holds other
+	// tables is somebody else's, and the queries say so.
+	var tables int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&tables); err != nil {
+		return unreadable(err)
+	}
+	if tables == 0 {
+		return fmt.Errorf("%w at %s", ErrNoStore, path)
+	}
 	return fn(&view{reads{tx}})
 }
 
