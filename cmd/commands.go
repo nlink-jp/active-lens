@@ -18,6 +18,7 @@ import (
 	"github.com/nlink-jp/active-lens/core/aggregate"
 	"github.com/nlink-jp/active-lens/core/config"
 	"github.com/nlink-jp/active-lens/core/platform"
+	"github.com/nlink-jp/active-lens/core/query"
 	"github.com/nlink-jp/active-lens/core/sampler"
 	"github.com/nlink-jp/active-lens/core/signal"
 	"github.com/nlink-jp/active-lens/core/store"
@@ -34,20 +35,6 @@ func loadConfig() (config.Config, error) {
 		return config.Config{}, err
 	}
 	return config.Load(cfgPath, dataDir)
-}
-
-// paramsOf lifts the derivation knobs out of config. They are applied here, not
-// at record time, so the stored history re-derives whenever they change.
-func paramsOf(cfg config.Config) aggregate.Params {
-	return aggregate.Params{
-		MaxGap:         time.Duration(cfg.MaxGapSeconds) * time.Second,
-		BreakThreshold: time.Duration(cfg.BreakMinutes) * time.Minute,
-		SessionGap:     time.Duration(cfg.SessionGapMinutes) * time.Minute,
-		DayStartHour:   cfg.DayStartHour,
-		DayBoundary:    aggregate.DayBoundary(cfg.DayBoundary),
-		IdleBeforeAway: time.Duration(cfg.IdleBeforeAwayMinutes) * time.Minute,
-		BriefVisit:     time.Duration(cfg.BriefVisitMinutes) * time.Minute,
-	}
 }
 
 // idleBeforeAwayGloss says what the idle_before_away setting does to the
@@ -76,14 +63,6 @@ func dayBoundaryGloss(mode string) string {
 		return "work past the boundary counts against the new day"
 	}
 	return "a session stays on the day it started"
-}
-
-// staleAfter is how long a sample drought means recording has stopped.
-func staleAfter(cfg config.Config) time.Duration {
-	if d := time.Duration(cfg.IntervalSeconds*4) * time.Second; d > time.Minute {
-		return d
-	}
-	return time.Minute
 }
 
 // --- daemon ---------------------------------------------------------------
@@ -120,168 +99,13 @@ func runDaemon(args []string) error {
 
 // --- now ------------------------------------------------------------------
 
-// lookback is the first step back before a window, and the one reported to the
-// user. A single session is bounded at 48h by the day-boundary cut and the
-// absence that opens one is at most a session_gap longer, so this contains the
-// session the window's first instant belongs to — but not the *chain* of
-// sessions a Mac kept awake produces, each cut at a boundary and the next
-// beginning there. `samplesForWindow` widens the read until it reaches a real
-// break; see `aggregate.StartsAfterABreak`.
-//
-// Without any lookback, the oldest day of a `--days N` window is derived from a
-// stream that begins exactly at its boundary: work already under way looks like
-// work that started there, and the day loses the carried_in that says otherwise.
-func lookback(cfg config.Config) time.Duration {
-	return 48*time.Hour + time.Duration(cfg.SessionGapMinutes)*time.Minute
-}
-
-// maxLookback caps how far `samplesForWindow` will read back when the machine
-// has been awake without a break. Two weeks of chained sessions is already far
-// past anything seen; beyond it the derivation is the best the cap allows, and
-// says so on stderr, so a `--json` consumer's stdout stays a document.
-const maxLookback = 14 * 24 * time.Hour
-
-// samplesForWindow reads [since-lookback, until+lookback], widens the read
-// backwards until the stream begins after a break, and returns it with one
-// neighbour sample outside each end (see withNeighbours; the one in front has
-// its state rewritten to away). The aim is that what is derived for the window
-// is what the whole record would give, wherever the read started or stopped.
-//
-// The read runs past `until` because a session is filed, whole, under the day it
-// started in: stopping at `until` cut a session still running there, so a day's
-// end and active time depended on the `--until` it was asked with (measured: one
-// day read 8.9 h asked for alone and 18.6 h asked for with the two days after).
-// It also gives the rules that look at what follows a span (ADR 0003, 0004) the
-// away after it. `lookback` is long enough ahead for the same reason it is
-// behind: a session is cut at 48 h and the absence that ends one is a
-// session_gap, so any session begun before `until` ends inside it. With `until`
-// at now there is nothing ahead to read and nothing changes. The read is always
-// held to the present — also when `until` lies after now, as it does for
-// `--until <today>` — so a sample stamped in the future (the clock was set back)
-// cannot put a session's end ahead of now.
-//
-// Widening stops, uncapped, once a wider read finds nothing earlier: the stream
-// then begins at the first sample ever recorded (or after a silence longer than
-// the step), and no read can find a break before it. Without this a database
-// whose first sample is activity — a fresh install — reported "awake without a
-// break for 336h" on every call, after seven queries.
-func samplesForWindow(st sampleQuerier, since, until time.Time,
-	cfg config.Config, loc *time.Location) ([]activity.Sample, bool, error) {
-	p := paramsOf(cfg)
-	back := lookback(cfg)
-	now := clockNow()
-	end := until.Add(lookback(cfg))
-	if end.After(now) {
-		end = now
-	}
-	var earliest time.Time
-	for first := true; ; first = false {
-		samples, err := st.Query(since.Add(-back), end)
-		if err != nil {
-			return nil, false, err
-		}
-		capped, done := false, aggregate.StartsAfterABreak(samples, p, loc)
-		if !done {
-			head := earliestSample(samples)
-			switch {
-			case !first && head.Equal(earliest):
-				done = true
-			case back >= maxLookback:
-				capped, done = true, true
-			}
-			earliest = head
-		}
-		if done {
-			samples, err = withNeighbours(st, samples, since.Add(-back), end, now)
-			return samples, capped, err
-		}
-		back += 48 * time.Hour
-		if back > maxLookback {
-			back = maxLookback
-		}
-	}
-}
-
-// withNeighbours adds the sample just before the read and the one just after
-// it. A read covers a fixed span either side of the window; a recording gap
-// longer than that — the machine off for a week — left a window inside the gap
-// with no sample in reach, so nothing in it was counted, while the same day
-// asked for with a wider window was counted as away. With its two neighbours
-// the gap is an interval between two samples like any other, and the
-// attribution turns it into away. Before the first sample ever and after the
-// last there is no neighbour, and nothing is counted there.
-//
-// What this changes in the work log is what the bare read got wrong, and each
-// change is toward what the whole record gives. A read that ends inside a
-// silence now sees the away after its last sample, so that sample is credited
-// its max_gap and the rules that look at "the away after" apply to the tail. A
-// read whose head follows a long silence now sees the away before its first
-// run, so a brief first touch is a visit rather than "a run at the head, left
-// alone". With `until` at now there is no sample behind, and a record without
-// such silences reads exactly as before.
-//
-// The sample in front is added as a marker of where the record resumes from,
-// in the away state whatever it recorded: its own state would be credited for
-// up to max_gap, a sliver of activity at least 48 h before the window that
-// `now` would show as the last session when nothing has been done since. As
-// away it opens no session. The sample behind has no interval after it.
-func withNeighbours(st sampleQuerier, samples []activity.Sample, from, to, now time.Time) ([]activity.Sample, error) {
-	after, ok, err := st.FirstAfter(to)
-	if err != nil {
-		return nil, err
-	}
-	if ok && !after.TS.After(now) {
-		samples = append(samples, after)
-	}
-	// The marker is only an end for an interval to start from. With nothing
-	// after it there is no interval, and standing alone it would be the latest
-	// sample `now` reports the state of — an "away" that was never recorded.
-	if len(samples) == 0 {
-		return samples, nil
-	}
-	before, ok, err := st.LastBefore(from)
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		marker := activity.Sample{TS: before.TS, State: activity.Away}
-		samples = append([]activity.Sample{marker}, samples...)
-	}
-	return samples, nil
-}
-
-// clockNow is the wall clock, replaceable in tests.
-var clockNow = time.Now
-
-// earliestSample is the timestamp of the oldest sample, or zero for none.
-func earliestSample(samples []activity.Sample) time.Time {
-	var out time.Time
-	for _, s := range samples {
-		if out.IsZero() || s.TS.Before(out) {
-			out = s.TS
-		}
-	}
-	return out
-}
-
-// noteIfCapped says so when the read stopped at `maxLookback` without finding a
-// break, because what is derived then depends on where it stopped. On stderr:
+// noteIfCapped says so when the read stopped short of a break. On stderr:
 // stdout may be a JSON document.
 func noteIfCapped(w io.Writer, capped bool) {
 	if !capped {
 		return
 	}
-	fmt.Fprintf(w, "active-lens: this Mac has been awake without a break for longer than %s, "+
-		"so the derivation starts from that point and may differ from a longer view\n",
-		maxLookback)
-}
-
-// sampleQuerier is the part of the store this file needs, so the widening can
-// be tested without a database.
-type sampleQuerier interface {
-	Query(since, until time.Time) ([]activity.Sample, error)
-	LastBefore(t time.Time) (activity.Sample, bool, error)
-	FirstAfter(t time.Time) (activity.Sample, bool, error)
+	fmt.Fprintf(w, "active-lens: %s\n", query.CappedNote)
 }
 
 func runNow(args []string) error {
@@ -302,19 +126,19 @@ func runNow(args []string) error {
 
 	loc := time.Local
 	now := time.Now().In(loc)
-	samples, capped, err := samplesForWindow(st, now, now, cfg, loc)
+	samples, capped, err := query.Samples(st, now, now, now, cfg, loc)
 	if err != nil {
 		return err
 	}
 	noteIfCapped(os.Stderr, capped)
-	n := buildNow(samples, now, staleAfter(cfg), paramsOf(cfg), loc)
+	n := query.BuildNow(samples, now, query.StaleAfter(cfg), query.Params(cfg), loc)
 
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(n)
 	}
-	printNowHuman(os.Stdout, n, lookback(cfg))
+	printNowHuman(os.Stdout, n, query.Lookback(cfg))
 	return nil
 }
 
@@ -402,13 +226,13 @@ func runTimeline(args []string) error {
 	}
 	defer st.Close()
 	// Read before the window so a session that began earlier is derived whole;
-	// buildTimeline emits only the days inside [since, until].
-	samples, capped, err := samplesForWindow(st, since, until, cfg, loc)
+	// BuildTimeline emits only the days inside [since, until].
+	samples, capped, err := query.Samples(st, since, until, time.Now(), cfg, loc)
 	if err != nil {
 		return err
 	}
 	noteIfCapped(os.Stderr, capped)
-	tl := buildTimeline(samples, since, until, paramsOf(cfg), loc)
+	tl := query.BuildTimeline(samples, since, until, query.Params(cfg), loc)
 
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -433,12 +257,12 @@ func emitReport(w io.Writer, cfg config.Config, since, until time.Time, loc *tim
 	defer st.Close()
 
 	// The read `timeline` uses, so the two agree about every instant (ADR 0005).
-	samples, capped, err := samplesForWindow(st, since, until, cfg, loc)
+	samples, capped, err := query.Samples(st, since, until, time.Now(), cfg, loc)
 	if err != nil {
 		return err
 	}
 	noteIfCapped(os.Stderr, capped)
-	rep := buildReport(samples, since, until, paramsOf(cfg), loc)
+	rep := query.BuildReport(samples, since, until, query.Params(cfg), loc)
 
 	if asJSON {
 		enc := json.NewEncoder(w)
@@ -456,7 +280,7 @@ func emitReport(w io.Writer, cfg config.Config, since, until time.Time, loc *tim
 // range the record brackets is counted as away without a sample in it — the
 // machine was asleep, or the daemon stopped — and "is the daemon running?"
 // under a table of away time would be the wrong question.
-func noSamplesHint(rep jsonReport) string {
+func noSamplesHint(rep query.Report) string {
 	if rep.SampleCount > 0 {
 		return ""
 	}

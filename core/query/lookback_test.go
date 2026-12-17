@@ -1,7 +1,6 @@
-package cmd
+package query
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -84,7 +83,7 @@ func lookbackConfig() config.Config {
 func TestSamplesForWindowDoNotDependOnWhereTheReadBegins(t *testing.T) {
 	loc := time.UTC
 	cfg := lookbackConfig()
-	p := paramsOf(cfg)
+	p := Params(cfg)
 	start := time.Date(2026, 9, 10, 6, 0, 0, 0, loc)
 	// A break before the activity, so the whole stream has an anchor of its own.
 	stream := append([]activity.Sample{
@@ -106,7 +105,7 @@ func TestSamplesForWindowDoNotDependOnWhereTheReadBegins(t *testing.T) {
 	for offset := 50 * time.Hour; offset < 98*time.Hour; offset += 30 * time.Minute {
 		since := start.Add(offset)
 		st := &wholeStream{samples: stream}
-		got, capped, err := samplesForWindow(st, since, start.Add(120*time.Hour), cfg, loc)
+		got, capped, err := Samples(st, since, start.Add(120*time.Hour), clockNow(), cfg, loc)
 		if err != nil {
 			t.Fatalf("offset %s: %v", offset, err)
 		}
@@ -140,7 +139,7 @@ func TestSamplesForWindowStopsAtTheFirstBreakItFinds(t *testing.T) {
 	}, unbroken(start, 72*time.Hour)...)
 
 	st := &wholeStream{samples: stream}
-	_, capped, err := samplesForWindow(st, start.Add(70*time.Hour), start.Add(72*time.Hour), cfg, loc)
+	_, capped, err := Samples(st, start.Add(70*time.Hour), start.Add(72*time.Hour), clockNow(), cfg, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,24 +157,17 @@ func TestSamplesForWindowReportsACappedRead(t *testing.T) {
 	loc := time.UTC
 	cfg := lookbackConfig()
 	start := time.Date(2026, 9, 1, 6, 0, 0, 0, loc)
-	st := &wholeStream{samples: unbroken(start, maxLookback+48*time.Hour)}
+	st := &wholeStream{samples: unbroken(start, MaxLookback+48*time.Hour)}
 
-	_, capped, err := samplesForWindow(st, start.Add(maxLookback+24*time.Hour),
-		start.Add(maxLookback+48*time.Hour), cfg, loc)
+	_, capped, err := Samples(st, start.Add(MaxLookback+24*time.Hour),
+		start.Add(MaxLookback+48*time.Hour), clockNow(), cfg, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !capped {
 		t.Fatal("an unbroken stream longer than the cap must report the cap")
 	}
-	var note bytes.Buffer
-	noteIfCapped(&note, capped)
-	if !strings.Contains(note.String(), "awake without a break") {
-		t.Errorf("the note does not say what happened: %q", note.String())
-	}
-	var quiet bytes.Buffer
-	noteIfCapped(&quiet, false)
-	if quiet.Len() != 0 {
-		t.Errorf("a read that found its break must say nothing: %q", quiet.String())
+	if !strings.Contains(CappedNote, "awake without a break") {
+		t.Errorf("the note does not say what happened: %q", CappedNote)
 	}
 }

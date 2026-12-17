@@ -1,4 +1,4 @@
-package cmd
+package query
 
 import (
 	"testing"
@@ -31,21 +31,21 @@ type part = struct {
 
 // dayOf derives the timeline for [since, until] the way the command does and
 // returns the entry for date.
-func dayOf(t *testing.T, all []activity.Sample, cfg config.Config, since, until time.Time, date string) jsonDayTimeline {
+func dayOf(t *testing.T, all []activity.Sample, cfg config.Config, since, until time.Time, date string) DayTimeline {
 	t.Helper()
 	loc := time.UTC
-	samples, _, err := samplesForWindow(&wholeStream{samples: all}, since, until, cfg, loc)
+	samples, _, err := Samples(&wholeStream{samples: all}, since, until, clockNow(), cfg, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tl := buildTimeline(samples, since, until, paramsOf(cfg), loc)
+	tl := BuildTimeline(samples, since, until, Params(cfg), loc)
 	for _, d := range tl.Days {
 		if d.Date == date {
 			return d
 		}
 	}
 	t.Fatalf("no entry for %s in %s..%s", date, tl.Since, tl.Until)
-	return jsonDayTimeline{}
+	return DayTimeline{}
 }
 
 // A day's entry must not depend on the --until it was asked with. A session
@@ -82,8 +82,8 @@ func TestTimeline_ADayReadsTheSameWhateverUntilIs(t *testing.T) {
 
 	// A session that began after `until` is not this window's, and the sample
 	// count still describes [since, until).
-	samples, _, _ := samplesForWindow(&wholeStream{samples: all}, day, next, cfg, loc)
-	tl := buildTimeline(samples, day, next, paramsOf(cfg), loc)
+	samples, _, _ := Samples(&wholeStream{samples: all}, day, next, clockNow(), cfg, loc)
+	tl := BuildTimeline(samples, day, next, Params(cfg), loc)
 	if len(tl.Days) != 1 || tl.Days[0].Date != "2026-07-09" {
 		t.Errorf("days emitted: %d, first %q", len(tl.Days), tl.Days[0].Date)
 	}
@@ -115,7 +115,7 @@ func TestTimeline_ATouchNearTheEndOfTheWindowIsStillAVisit(t *testing.T) {
 				until.Format("01-02 15:04"), d.WorkEndUnix, len(d.Breaks), want)
 		}
 	}
-	if tl := buildTimeline(all, day, next, paramsOf(cfg), loc); tl.BriefVisitSeconds != 120 {
+	if tl := BuildTimeline(all, day, next, Params(cfg), loc); tl.BriefVisitSeconds != 120 {
 		t.Errorf("brief_visit_seconds = %d, want 120", tl.BriefVisitSeconds)
 	}
 }
@@ -135,12 +135,12 @@ func TestSamplesForWindow_AVisitAfterTheAnchorReadsTheSame(t *testing.T) {
 		part{5 * time.Hour, activity.Away},
 	)
 	since, until := base.Add(4*time.Hour), base.Add(20*time.Hour)
-	whole := buildTimeline(all, since, until, paramsOf(cfg), loc)
-	samples, _, err := samplesForWindow(&wholeStream{samples: all[len(all)/8:]}, since, until, cfg, loc)
+	whole := BuildTimeline(all, since, until, Params(cfg), loc)
+	samples, _, err := Samples(&wholeStream{samples: all[len(all)/8:]}, since, until, clockNow(), cfg, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := buildTimeline(samples, since, until, paramsOf(cfg), loc)
+	read := BuildTimeline(samples, since, until, Params(cfg), loc)
 	for i := range whole.Days {
 		w, r := whole.Days[i], read.Days[i]
 		if w.WorkStartUnix != r.WorkStartUnix || w.WorkEndUnix != r.WorkEndUnix || w.ActiveSeconds != r.ActiveSeconds {
@@ -168,7 +168,7 @@ func TestSamplesForWindow_TheFirstSampleEverIsNotACappedRead(t *testing.T) {
 	// Asked for now, on a fresh install.
 	st := &wholeStream{samples: all}
 	now := first.Add(3 * time.Hour)
-	if _, capped, err := samplesForWindow(st, now, now, cfg, loc); err != nil || capped {
+	if _, capped, err := Samples(st, now, now, clockNow(), cfg, loc); err != nil || capped {
 		t.Errorf("fresh install: capped=%v err=%v", capped, err)
 	}
 	if st.queries > 2 {
@@ -178,7 +178,7 @@ func TestSamplesForWindow_TheFirstSampleEverIsNotACappedRead(t *testing.T) {
 	// first samples, and that is still not a capped read.
 	st = &wholeStream{samples: all}
 	since := first.AddDate(0, 0, -3)
-	if _, capped, _ := samplesForWindow(st, since, since.AddDate(0, 0, 2), cfg, loc); capped {
+	if _, capped, _ := Samples(st, since, since.AddDate(0, 0, 2), clockNow(), cfg, loc); capped {
 		t.Errorf("a window before recording began was reported as capped")
 	}
 }
@@ -194,7 +194,7 @@ func TestSamplesForWindow_DoesNotReadPastThePresent(t *testing.T) {
 	defer func(f func() time.Time) { clockNow = f }(clockNow)
 	clockNow = func() time.Time { return now }
 
-	samples, _, err := samplesForWindow(&wholeStream{samples: all}, now, now, cfg, loc)
+	samples, _, err := Samples(&wholeStream{samples: all}, now, now, clockNow(), cfg, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestSamplesForWindow_DoesNotReadPastThePresent(t *testing.T) {
 	}
 	// A window that ended in the past still reads ahead of its own end.
 	past := base.Add(7 * time.Hour)
-	samples, _, _ = samplesForWindow(&wholeStream{samples: all}, base, past, cfg, loc)
+	samples, _, _ = Samples(&wholeStream{samples: all}, base, past, clockNow(), cfg, loc)
 	if last := samples[len(samples)-1].TS; !last.After(past) {
 		t.Errorf("a past window stopped at its own end (%s)", last)
 	}
@@ -218,7 +218,7 @@ func TestBuildNow_AFutureSampleIsNotRecording(t *testing.T) {
 		{TS: now.Add(time.Hour), State: activity.Operating},
 		{TS: now.Add(time.Hour + 15*time.Second), State: activity.Operating},
 	}
-	if n := buildNow(samples, now, time.Minute, paramsOf(config.Defaults("/data")), loc); n.Recording {
+	if n := BuildNow(samples, now, time.Minute, Params(config.Defaults("/data")), loc); n.Recording {
 		t.Errorf("a sample an hour ahead of now reads as recording")
 	}
 }

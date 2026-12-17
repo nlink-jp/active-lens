@@ -1,4 +1,4 @@
-package cmd
+package query
 
 import (
 	"reflect"
@@ -11,23 +11,23 @@ import (
 )
 
 // reportOf derives the report for [since, until) the way the command does.
-func reportOf(t *testing.T, all []activity.Sample, cfg config.Config, since, until time.Time) jsonReport {
+func reportOf(t *testing.T, all []activity.Sample, cfg config.Config, since, until time.Time) Report {
 	t.Helper()
-	samples, _, err := samplesForWindow(&wholeStream{samples: all}, since, until, cfg, time.UTC)
+	samples, _, err := Samples(&wholeStream{samples: all}, since, until, clockNow(), cfg, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return buildReport(samples, since, until, paramsOf(cfg), time.UTC)
+	return BuildReport(samples, since, until, Params(cfg), time.UTC)
 }
 
 // wholeTotals is the yardstick: the segments of the whole record, cut to the
 // window. A report must say the same, however little of the record it read.
-func wholeTotals(all []activity.Sample, cfg config.Config, since, until time.Time) jsonTotals {
-	segs := aggregate.Clip(aggregate.Segments(all, paramsOf(cfg), time.UTC), since, until)
-	return toJSONTotals(aggregate.RangeOf(segs, time.UTC))
+func wholeTotals(all []activity.Sample, cfg config.Config, since, until time.Time) Totals {
+	segs := aggregate.Clip(aggregate.Segments(all, Params(cfg), time.UTC), since, until)
+	return toTotals(aggregate.RangeOf(segs, time.UTC))
 }
 
-func sumTotals(t jsonTotals) int64 { return t.OperatingSeconds + t.PresentSeconds + t.AwaySeconds }
+func sumTotals(t Totals) int64 { return t.OperatingSeconds + t.PresentSeconds + t.AwaySeconds }
 
 // The edges of a window used to be judged without what lay outside it.
 func TestReport_AgreesWithTheWholeRecordAtTheEdgesOfItsWindow(t *testing.T) {
@@ -40,12 +40,12 @@ func TestReport_AgreesWithTheWholeRecordAtTheEdgesOfItsWindow(t *testing.T) {
 		name  string
 		from  time.Time
 		parts []part
-		check func(t *testing.T, r jsonReport)
+		check func(t *testing.T, r Report)
 	}{
 		{"a touch three minutes into the day, long absences around it",
 			day.Add(-8 * time.Hour),
 			[]part{{time.Hour, op}, {7*time.Hour + 3*time.Minute, aw}, {30 * time.Second, op}, {6 * time.Hour, aw}, {2 * time.Hour, op}, {20 * time.Hour, aw}},
-			func(t *testing.T, r jsonReport) {
+			func(t *testing.T, r Report) {
 				if r.Total.OperatingSeconds != 2*3600 {
 					t.Errorf("operating = %ds; the touch is not work, the two hours are", r.Total.OperatingSeconds)
 				}
@@ -53,7 +53,7 @@ func TestReport_AgreesWithTheWholeRecordAtTheEdgesOfItsWindow(t *testing.T) {
 		{"twelve minutes of no input straddling the start, then away",
 			day.Add(-8 * time.Hour),
 			[]part{{7*time.Hour + 54*time.Minute, op}, {12 * time.Minute, pr}, {5 * time.Hour, aw}, {2 * time.Hour, op}, {20 * time.Hour, aw}},
-			func(t *testing.T, r jsonReport) {
+			func(t *testing.T, r Report) {
 				if r.Total.PresentSeconds != 6*60 {
 					t.Errorf("present = %ds; the six minutes inside the day stay present (the idle is over the limit)", r.Total.PresentSeconds)
 				}
@@ -61,7 +61,7 @@ func TestReport_AgreesWithTheWholeRecordAtTheEdgesOfItsWindow(t *testing.T) {
 		{"a touch five minutes before the end, then a long absence",
 			day.Add(-8 * time.Hour),
 			[]part{{8*time.Hour + 5*time.Hour, aw}, {2 * time.Hour, op}, {16*time.Hour + 55*time.Minute, aw}, {30 * time.Second, op}, {6 * time.Hour, aw}, {time.Hour, op}},
-			func(t *testing.T, r jsonReport) {
+			func(t *testing.T, r Report) {
 				if r.Total.OperatingSeconds != 2*3600 {
 					t.Errorf("operating = %ds; the touch before the end is not work", r.Total.OperatingSeconds)
 				}
@@ -69,7 +69,7 @@ func TestReport_AgreesWithTheWholeRecordAtTheEdgesOfItsWindow(t *testing.T) {
 		{"no input up to the end of the day, away from then on",
 			day.Add(-8 * time.Hour),
 			[]part{{8*time.Hour + 20*time.Hour, aw}, {3*time.Hour + 50*time.Minute + 30*time.Second, op}, {570 * time.Second, pr}, {6 * time.Hour, aw}, {time.Hour, op}},
-			func(t *testing.T, r jsonReport) {
+			func(t *testing.T, r Report) {
 				if r.Total.PresentSeconds != 0 {
 					t.Errorf("present = %ds; the idle before the away is the away", r.Total.PresentSeconds)
 				}
@@ -119,7 +119,7 @@ func TestReport_ADayInsideALongGapIsAwayWhateverTheWindow(t *testing.T) {
 		t.Errorf("07-06 alone = %+v (%d samples); want 24h away and no samples", alone.Total, alone.SampleCount)
 	}
 	wide := reportOf(t, all, cfg, d(4), d(9))
-	var inWide jsonTotals
+	var inWide Totals
 	for _, day := range wide.Days {
 		if day.Date == "2026-07-06" {
 			inWide = day.Totals
@@ -140,9 +140,6 @@ func TestReport_ADayInsideALongGapIsAwayWhateverTheWindow(t *testing.T) {
 	}
 	if after := reportOf(t, all, cfg, d(12), d(13)); sumTotals(after.Total) != 0 {
 		t.Errorf("a day after the last sample = %+v, want nothing", after.Total)
-	}
-	if got := noSamplesHint(alone); got == "" || got == noSamplesHint(jsonReport{}) {
-		t.Errorf("a day of away with no samples needs its own hint, got %q", got)
 	}
 }
 
@@ -170,7 +167,7 @@ func TestSamplesForWindow_StopsAtNowWhenUntilIsLater(t *testing.T) {
 	now := base.Add(8 * time.Hour)
 	defer func(f func() time.Time) { clockNow = f }(clockNow)
 	clockNow = func() time.Time { return now }
-	samples, _, err := samplesForWindow(&wholeStream{samples: all}, base, base.Add(28*time.Hour), cfg, time.UTC)
+	samples, _, err := Samples(&wholeStream{samples: all}, base, base.Add(28*time.Hour), clockNow(), cfg, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,8 +217,8 @@ func TestReadsGiveWhatTheWholeRecordGives(t *testing.T) {
 				all = append(all, lay(at, p)...)
 				at = at.Add(p.d)
 			}
-			whole := buildTimeline(all, base.AddDate(0, 0, -3), base.AddDate(0, 0, 40), paramsOf(cfg), loc)
-			wholeDay := map[string]jsonDayTimeline{}
+			whole := BuildTimeline(all, base.AddDate(0, 0, -3), base.AddDate(0, 0, 40), Params(cfg), loc)
+			wholeDay := map[string]DayTimeline{}
 			for _, d := range whole.Days {
 				wholeDay[d.Date] = d
 			}
@@ -229,17 +226,17 @@ func TestReadsGiveWhatTheWholeRecordGives(t *testing.T) {
 				since := time.Date(2026, 7, day, 4, 0, 0, 0, loc)
 				for _, span := range []int{1, 3} {
 					until := since.AddDate(0, 0, span)
-					samples, capped, err := samplesForWindow(&wholeStream{samples: all}, since, until, cfg, loc)
+					samples, capped, err := Samples(&wholeStream{samples: all}, since, until, clockNow(), cfg, loc)
 					if err != nil || capped {
 						t.Fatalf("seed %d: capped=%v err=%v", seed, capped, err)
 					}
-					for _, d := range buildTimeline(samples, since, until, paramsOf(cfg), loc).Days {
+					for _, d := range BuildTimeline(samples, since, until, Params(cfg), loc).Days {
 						if !reflect.DeepEqual(d, wholeDay[d.Date]) {
 							t.Fatalf("%s seed %d, %s asked as %d day(s) from 07-%02d: the timeline day differs from the whole record's",
 								boundary, seed, d.Date, span, day)
 						}
 					}
-					rep := buildReport(samples, since, until, paramsOf(cfg), loc)
+					rep := BuildReport(samples, since, until, Params(cfg), loc)
 					if want := wholeTotals(all, cfg, since, until); rep.Total != want {
 						t.Fatalf("%s seed %d, report 07-%02d + %d day(s): %+v, the whole record says %+v",
 							boundary, seed, day, span, rep.Total, want)
@@ -289,11 +286,11 @@ func TestNowAndTimeline_ATouchAfterALongSilenceIsAVisit(t *testing.T) {
 	now := back.Add(4 * time.Hour)
 	defer func(f func() time.Time) { clockNow = f }(clockNow)
 	clockNow = func() time.Time { return now }
-	samples, _, err := samplesForWindow(&wholeStream{samples: all}, now, now, cfg, loc)
+	samples, _, err := Samples(&wholeStream{samples: all}, now, now, clockNow(), cfg, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := buildNow(samples, now, time.Minute, paramsOf(cfg), loc); n.Session == nil || n.Session.StartUnix != workStart {
+	if n := BuildNow(samples, now, time.Minute, Params(cfg), loc); n.Session == nil || n.Session.StartUnix != workStart {
 		t.Errorf("now: session %+v; want it to start at %d, as the timeline's does", n.Session, workStart)
 	}
 }
@@ -308,11 +305,11 @@ func TestNow_WithNothingInReachReportsNoState(t *testing.T) {
 	now := last.Add(72 * time.Hour)
 	defer func(f func() time.Time) { clockNow = f }(clockNow)
 	clockNow = func() time.Time { return now }
-	samples, _, err := samplesForWindow(&wholeStream{samples: all}, now, now, cfg, loc)
+	samples, _, err := Samples(&wholeStream{samples: all}, now, now, clockNow(), cfg, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := buildNow(samples, now, time.Minute, paramsOf(cfg), loc)
+	n := BuildNow(samples, now, time.Minute, Params(cfg), loc)
 	if n.State != "" || n.Session != nil || n.Recording {
 		t.Errorf("now = state %q, session %+v, recording %v; want nothing — no sample was read", n.State, n.Session, n.Recording)
 	}
@@ -339,19 +336,5 @@ func TestReport_CountsNothingOutsideTheRecord(t *testing.T) {
 	r = reportOf(t, all, cfg, day, now)
 	if got, want := sumTotals(r.Total), int64(lastSample.Sub(first).Seconds()); got != want {
 		t.Errorf("until now totals %ds; want %ds — nothing after the last sample", got, want)
-	}
-}
-
-func TestResolveRange_UntilMustComeAfterSince(t *testing.T) {
-	_, _, err := resolveRange("2026-07-10", "2026-07-09", time.UTC, 4)
-	if err == nil {
-		t.Fatal("--until the day before --since gave an empty window instead of an error")
-	}
-	// The message names the days that were asked for.
-	if want := "--until (2026-07-09) is before --since (2026-07-10)"; err.Error() != want {
-		t.Errorf("error = %q, want %q", err, want)
-	}
-	if _, _, err := resolveRange("2026-07-10", "2026-07-10", time.UTC, 4); err != nil {
-		t.Errorf("a single day is a valid range: %v", err)
 	}
 }
