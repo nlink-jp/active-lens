@@ -43,7 +43,17 @@ CREATE TABLE IF NOT EXISTS samples (
 CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts);
 `
 
+// queryer is what the reads need: the database, or one transaction on it.
+type queryer interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// reads answers the questions about the record over q.
+type reads struct{ q queryer }
+
 type sqliteStore struct {
+	reads
 	db *sql.DB
 }
 
@@ -64,7 +74,7 @@ func Open(path string) (Store, error) {
 	// Best-effort owner-only file perms (no-op semantics differ on Windows, but
 	// this tool is darwin-only).
 	_ = os.Chmod(path, 0o600)
-	return &sqliteStore{db: db}, nil
+	return &sqliteStore{reads: reads{db}, db: db}, nil
 }
 
 // fileURI names path as a SQLite URI. The path is the user's to choose, and a
@@ -77,13 +87,27 @@ func fileURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: path}).String()
 }
 
+// readOnlyURI opens path without writing anything beside it. A read-only
+// connection to a WAL database still creates the -shm and -wal files when they
+// are absent, so with no -wal — no writer, nothing uncheckpointed to miss —
+// the file is opened immutable, which needs neither. With a -wal present the
+// sidecars already exist and mode=ro creates nothing new. immutable takes no
+// lock either, which is why View looks again afterwards.
+func readOnlyURI(path string, wal bool) string {
+	u := fileURI(path) + "?mode=ro&_pragma=busy_timeout(5000)"
+	if !wal {
+		u += "&immutable=1"
+	}
+	return u
+}
+
 func (s *sqliteStore) Append(sample activity.Sample) error {
 	_, err := s.db.Exec(`INSERT INTO samples(ts, state) VALUES(?, ?)`,
 		sample.TS.Unix(), string(sample.State))
 	return err
 }
 
-func (s *sqliteStore) Query(since, until time.Time) ([]activity.Sample, error) {
+func (s reads) Query(since, until time.Time) ([]activity.Sample, error) {
 	q := `SELECT ts, state FROM samples`
 	var args []any
 	var where string
@@ -101,7 +125,7 @@ func (s *sqliteStore) Query(since, until time.Time) ([]activity.Sample, error) {
 	}
 	q += where + " ORDER BY ts ASC"
 
-	rows, err := s.db.Query(q, args...)
+	rows, err := s.q.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -119,32 +143,23 @@ func (s *sqliteStore) Query(since, until time.Time) ([]activity.Sample, error) {
 	return out, rows.Err()
 }
 
-func (s *sqliteStore) Last() (activity.Sample, bool, error) {
-	var unix int64
-	var state string
-	err := s.db.QueryRow(`SELECT ts, state FROM samples ORDER BY ts DESC LIMIT 1`).Scan(&unix, &state)
-	if err == sql.ErrNoRows {
-		return activity.Sample{}, false, nil
-	}
-	if err != nil {
-		return activity.Sample{}, false, err
-	}
-	return activity.Sample{TS: time.Unix(unix, 0), State: activity.State(state)}, true, nil
+func (s reads) Last() (activity.Sample, bool, error) {
+	return s.one(`SELECT ts, state FROM samples ORDER BY ts DESC LIMIT 1`)
 }
 
-func (s *sqliteStore) LastBefore(t time.Time) (activity.Sample, bool, error) {
+func (s reads) LastBefore(t time.Time) (activity.Sample, bool, error) {
 	return s.one(`SELECT ts, state FROM samples WHERE ts < ? ORDER BY ts DESC LIMIT 1`, t.Unix())
 }
 
-func (s *sqliteStore) FirstAfter(t time.Time) (activity.Sample, bool, error) {
+func (s reads) FirstAfter(t time.Time) (activity.Sample, bool, error) {
 	return s.one(`SELECT ts, state FROM samples WHERE ts > ? ORDER BY ts ASC LIMIT 1`, t.Unix())
 }
 
 // one runs a single-row query; no row is "not found", not an error.
-func (s *sqliteStore) one(q string, args ...any) (activity.Sample, bool, error) {
+func (s reads) one(q string, args ...any) (activity.Sample, bool, error) {
 	var unix int64
 	var state string
-	err := s.db.QueryRow(q, args...).Scan(&unix, &state)
+	err := s.q.QueryRow(q, args...).Scan(&unix, &state)
 	if err == sql.ErrNoRows {
 		return activity.Sample{}, false, nil
 	}
