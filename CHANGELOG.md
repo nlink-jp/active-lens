@@ -6,6 +6,13 @@ All notable changes to active-lens are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A `storage.db_path` holding a `?` is now used as written.** The path went
+  into the SQLite connection string unescaped, so the `?` ended it there: the
+  samples were recorded in another file, without an error. If your path has
+  one, the old record is in the file named by the part before it.
+
 ## [0.8.0] - 2026-11-19
 
 ### Added

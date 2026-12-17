@@ -9,6 +9,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -52,7 +53,7 @@ func Open(path string) (Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
 	}
-	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", fileURI(path)+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
@@ -64,6 +65,16 @@ func Open(path string) (Store, error) {
 	// this tool is darwin-only).
 	_ = os.Chmod(path, 0o600)
 	return &sqliteStore{db: db}, nil
+}
+
+// fileURI names path as a SQLite URI. The path is the user's to choose, and a
+// "?" in it would otherwise end it there and turn the rest into options: the
+// record went to another file without a word.
+func fileURI(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
 }
 
 func (s *sqliteStore) Append(sample activity.Sample) error {

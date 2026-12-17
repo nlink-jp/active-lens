@@ -1,6 +1,7 @@
 package store
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -109,6 +110,33 @@ func TestLastBeforeAndFirstAfterAreStrict(t *testing.T) {
 		a, ok, err := st.FirstAfter(time.Unix(c.at, 0))
 		if err != nil || ok != (c.after != 0) || (ok && a.TS.Unix() != c.after) {
 			t.Errorf("FirstAfter(%d) = %d, %v, %v; want %d", c.at, a.TS.Unix(), ok, err, c.after)
+		}
+	}
+}
+
+// The path is the user's (storage.db_path). Characters that mean something in a
+// SQLite URI must not cut it short and put the record somewhere else.
+func TestOpen_PathWithURICharacters(t *testing.T) {
+	for _, name := range []string{"a?b.db", "a#b.db", "a%20b.db", "a b&c.db", "記録.db"} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, name)
+		st, err := Open(path)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if err := st.Append(activity.Sample{TS: time.Unix(1, 0), State: activity.Operating}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err := st.Close(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		es, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(es) != 1 || es[0].Name() != name {
+			t.Errorf("%s: the directory holds %v", name, es)
 		}
 	}
 }
