@@ -51,3 +51,18 @@ func TestWindowsOnClockChanges(t *testing.T) {
 		}
 	}
 }
+
+// Asked during the first second of a day, the window covers that day.
+func TestWindowInTheFirstSecondOfADay(t *testing.T) {
+	now := time.Date(2026, 7, 9, 4, 0, 0, 500_000_000, time.UTC)
+	since, until := LastDays(now, 1, 4)
+	if got := Dates(since, until, time.UTC, 4); len(got) != 1 || got[0] != "2026-07-09" {
+		t.Errorf("days = %v, want 2026-07-09", got)
+	}
+	if r := BuildReport(nil, since, until, aggregate.Params{DayStartHour: 4}, time.UTC); r.Until != "2026-07-09" {
+		t.Errorf("report until %s, want 2026-07-09", r.Until)
+	}
+	if tl := BuildTimeline(nil, since, until, aggregate.Params{DayStartHour: 4}, time.UTC); tl.Until != "2026-07-09" || len(tl.Days) != 1 {
+		t.Errorf("timeline until %s with %d days, want the one day 2026-07-09", tl.Until, len(tl.Days))
+	}
+}

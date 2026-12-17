@@ -36,7 +36,7 @@ func dayStartFor(date string, loc *time.Location, dayStartHour int) time.Time {
 // covered day (until is an exclusive upper bound), inclusive, in loc.
 func Dates(since, until time.Time, loc *time.Location, dayStartHour int) []string {
 	start := aggregate.LogicalDayStart(since.In(loc), dayStartHour)
-	end := aggregate.LogicalDayStart(until.Add(-time.Second).In(loc), dayStartHour)
+	end := aggregate.LogicalDayStart(until.Add(-time.Nanosecond).In(loc), dayStartHour)
 	var out []string
 	for d := start; !d.After(end); d = aggregate.AddDays(d, 1, dayStartHour) {
 		out = append(out, d.Format("2006-01-02"))

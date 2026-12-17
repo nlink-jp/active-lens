@@ -105,7 +105,7 @@ func BuildTimeline(samples []activity.Sample, since, until time.Time, p aggregat
 	dates := Dates(since, until, loc, p.DayStartHour)
 	tl := Timeline{
 		Since:                 aggregate.LogicalDate(since, p.DayStartHour),
-		Until:                 aggregate.LogicalDate(until.Add(-time.Second), p.DayStartHour),
+		Until:                 aggregate.LogicalDate(until.Add(-time.Nanosecond), p.DayStartHour),
 		Timezone:              loc.String(),
 		SampleCount:           countInRange(samples, since, until),
 		BreakThresholdSeconds: int64(p.BreakThreshold.Seconds()),

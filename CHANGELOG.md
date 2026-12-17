@@ -19,6 +19,8 @@ All notable changes to active-lens are documented here. The format follows
   not return, and `--since`/`--until` of that date read the day before — the
   latter whatever `day_start_hour` is. No regular clock change skips the
   default of 4, so other figures are unchanged.
+- **Asked during the first second of a day, `timeline`, `report` and `today`
+  now cover that day** instead of naming the one before as their last.
 
 ## [0.8.0] - 2026-11-19
 

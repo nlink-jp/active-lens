@@ -204,7 +204,7 @@ func resolveRange(sinceStr, untilStr string, loc *time.Location, dayStartHour in
 		// Name the days as logical days, which is what the flags are: `until`
 		// is the exclusive end, and both instants sit at day_start_hour.
 		return since, until, fmt.Errorf("--until (%s) is before --since (%s)",
-			aggregate.LogicalDate(until.Add(-time.Second), dayStartHour),
+			aggregate.LogicalDate(until.Add(-time.Nanosecond), dayStartHour),
 			aggregate.LogicalDate(since, dayStartHour))
 	}
 	return since, until, nil

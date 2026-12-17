@@ -55,7 +55,7 @@ func BuildReport(samples []activity.Sample, since, until time.Time, p aggregate.
 
 	rep := Report{
 		Since:       aggregate.LogicalDate(since.In(loc), dayStartHour),
-		Until:       aggregate.LogicalDate(until.Add(-time.Second).In(loc), dayStartHour),
+		Until:       aggregate.LogicalDate(until.Add(-time.Nanosecond).In(loc), dayStartHour),
 		Timezone:    loc.String(),
 		SampleCount: countInRange(samples, since, until),
 		Total:       toTotals(total),
