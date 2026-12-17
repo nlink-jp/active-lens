@@ -12,6 +12,13 @@ All notable changes to active-lens are documented here. The format follows
   into the SQLite connection string unescaped, so the `?` ended it there: the
   samples were recorded in another file, without an error. If your path has
   one, the old record is in the file named by the part before it.
+- **A day whose `day_start_hour` the clocks skip now begins at the change.**
+  Where daylight saving starts at that hour (with `day_start_hour = 2`, most of
+  the US and the EU; with `0`, Chile) the boundary landed an hour off and the
+  days after it followed. In zones that skip midnight, `timeline` and `now` did
+  not return, and `--since`/`--until` of that date read the day before — the
+  latter whatever `day_start_hour` is. No regular clock change skips the
+  default of 4, so other figures are unchanged.
 
 ## [0.8.0] - 2026-11-19
 

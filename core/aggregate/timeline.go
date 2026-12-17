@@ -473,12 +473,46 @@ func blocksOf(s Session, breakThreshold time.Duration) []Block {
 
 // --- logical days ---------------------------------------------------------
 
+// DayStart returns the instant the logical day named y-m-d begins in loc. m and
+// d may lie outside their ranges, as for time.Date.
+//
+// Where the clocks go forward over that hour the day has no such local time,
+// and time.Date answers with one an hour off, on whichever side of the change
+// its arithmetic lands. On the near side that is no boundary at all: it can
+// belong to the day before, and a search for the next boundary after it found
+// itself again and never ended. The day then begins at the change, the first
+// instant its clock reads the hour or later.
+func DayStart(y int, m time.Month, d, dayStartHour int, loc *time.Location) time.Time {
+	t := time.Date(y, m, d, dayStartHour, 0, 0, 0, loc)
+	wall := func(t time.Time) time.Time {
+		y, m, d := t.Date()
+		return time.Date(y, m, d, t.Hour(), t.Minute(), 0, 0, time.UTC)
+	}
+	asked := time.Date(y, m, d, dayStartHour, 0, 0, 0, time.UTC)
+	switch got := wall(t); {
+	case got.Before(asked):
+		_, change := t.ZoneBounds()
+		return change
+	case got.After(asked):
+		change, _ := t.ZoneBounds()
+		return change
+	}
+	return t
+}
+
+// AddDays returns the start of the logical day n days after the one t's local
+// date names. t is the start of a day; adding to the instant instead would
+// carry the odd hour of a day that began at a clock change into the next.
+func AddDays(t time.Time, n, dayStartHour int) time.Time {
+	y, m, d := t.Date()
+	return DayStart(y, m, d+n, dayStartHour, t.Location())
+}
+
 // LogicalDayStart returns the instant the logical day containing t begins.
 func LogicalDayStart(t time.Time, dayStartHour int) time.Time {
-	y, m, d := t.Date()
-	start := time.Date(y, m, d, dayStartHour, 0, 0, 0, t.Location())
+	start := AddDays(t, 0, dayStartHour)
 	if t.Before(start) {
-		start = start.AddDate(0, 0, -1)
+		return AddDays(t, -1, dayStartHour)
 	}
 	return start
 }
@@ -490,12 +524,7 @@ func LogicalDate(t time.Time, dayStartHour int) string {
 
 // boundaryAfter returns the first logical day boundary strictly after t.
 func boundaryAfter(t time.Time, dayStartHour int) time.Time {
-	y, m, d := t.Date()
-	b := time.Date(y, m, d, dayStartHour, 0, 0, 0, t.Location())
-	if !b.After(t) {
-		b = b.AddDate(0, 0, 1)
-	}
-	return b
+	return AddDays(LogicalDayStart(t, dayStartHour), 1, dayStartHour)
 }
 
 // secondBoundaryAfter returns the boundary one logical day past boundaryAfter(t).

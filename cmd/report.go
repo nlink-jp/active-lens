@@ -250,12 +250,22 @@ func emptyJSONDayTimeline(date string, loc *time.Location, dayStartHour int) jso
 // dayStartFor is the instant the logical day named by date begins. date is
 // always a well-formed "YYYY-MM-DD" produced by logicalDates.
 func dayStartFor(date string, loc *time.Location, dayStartHour int) time.Time {
-	d, err := time.ParseInLocation("2006-01-02", date, loc)
+	start, err := parseDay(date, loc, dayStartHour)
 	if err != nil {
 		return time.Time{}
 	}
-	y, m, dd := d.Date()
-	return time.Date(y, m, dd, dayStartHour, 0, 0, 0, loc)
+	return start
+}
+
+// parseDay reads YYYY-MM-DD as the instant that logical day begins. The date is
+// read without a zone: where midnight falls in a clock change, reading it in
+// one gives an instant of the day before.
+func parseDay(date string, loc *time.Location, dayStartHour int) (time.Time, error) {
+	d, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return aggregate.DayStart(d.Year(), d.Month(), d.Day(), dayStartHour, loc), nil
 }
 
 // logicalDates lists every logical day from since's day through until's last
@@ -264,7 +274,7 @@ func logicalDates(since, until time.Time, loc *time.Location, dayStartHour int) 
 	start := aggregate.LogicalDayStart(since.In(loc), dayStartHour)
 	end := aggregate.LogicalDayStart(until.Add(-time.Second).In(loc), dayStartHour)
 	var out []string
-	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
+	for d := start; !d.After(end); d = aggregate.AddDays(d, 1, dayStartHour) {
 		out = append(out, d.Format("2006-01-02"))
 	}
 	return out
@@ -570,23 +580,23 @@ func resolveRange(sinceStr, untilStr string, loc *time.Location, dayStartHour in
 	today := aggregate.LogicalDayStart(now, dayStartHour)
 
 	if sinceStr == "" {
-		since = today.AddDate(0, 0, -6)
+		since = aggregate.AddDays(today, -6, dayStartHour)
 	} else {
-		d, e := time.ParseInLocation("2006-01-02", sinceStr, loc)
+		d, e := parseDay(sinceStr, loc, dayStartHour)
 		if e != nil {
 			return since, until, fmt.Errorf("--since: %w", e)
 		}
-		since = dayStartFor(d.Format("2006-01-02"), loc, dayStartHour)
+		since = d
 	}
 
 	if untilStr == "" {
 		until = now
 	} else {
-		d, e := time.ParseInLocation("2006-01-02", untilStr, loc)
+		d, e := parseDay(untilStr, loc, dayStartHour)
 		if e != nil {
 			return since, until, fmt.Errorf("--until: %w", e)
 		}
-		until = dayStartFor(d.Format("2006-01-02"), loc, dayStartHour).AddDate(0, 0, 1)
+		until = aggregate.AddDays(d, 1, dayStartHour)
 	}
 
 	// `until` is the exclusive end. `--until` one day before `--since` makes the
@@ -608,8 +618,13 @@ func resolveLastDays(n int, loc *time.Location, dayStartHour int) (since, until 
 	if n <= 0 {
 		return since, until, fmt.Errorf("--days: want positive integer, got %d", n)
 	}
-	now := time.Now().In(loc)
-	return aggregate.LogicalDayStart(now, dayStartHour).AddDate(0, 0, -(n - 1)), now, nil
+	since, until = resolveLastDaysAt(time.Now().In(loc), n, dayStartHour)
+	return since, until, nil
+}
+
+// resolveLastDaysAt is the window of n logical days ending at now. Pure.
+func resolveLastDaysAt(now time.Time, n, dayStartHour int) (since, until time.Time) {
+	return aggregate.AddDays(aggregate.LogicalDayStart(now, dayStartHour), -(n - 1), dayStartHour), now
 }
 
 // resolveThisMonth turns --month into a [since, until] window from the start of
@@ -619,7 +634,7 @@ func resolveLastDays(n int, loc *time.Location, dayStartHour int) (since, until 
 // the one reported. Pure; now is injected so the boundary can be tested.
 func resolveThisMonth(now time.Time, dayStartHour int) (since, until time.Time) {
 	y, m, _ := aggregate.LogicalDayStart(now, dayStartHour).Date()
-	return time.Date(y, m, 1, dayStartHour, 0, 0, 0, now.Location()), now
+	return aggregate.DayStart(y, m, 1, dayStartHour, now.Location()), now
 }
 
 // resolveLastMonth turns --last-month into the whole of the previous month: from
@@ -628,7 +643,8 @@ func resolveThisMonth(now time.Time, dayStartHour int) (since, until time.Time) 
 // day_start_hour) the month before last is the one reported. Pure.
 func resolveLastMonth(now time.Time, dayStartHour int) (since, until time.Time) {
 	thisMonth, _ := resolveThisMonth(now, dayStartHour)
-	return thisMonth.AddDate(0, -1, 0), thisMonth
+	y, m, _ := thisMonth.Date()
+	return aggregate.DayStart(y, m-1, 1, dayStartHour, now.Location()), thisMonth
 }
 
 // monthWindow resolves --month / --last-month into a window. ok is false when
