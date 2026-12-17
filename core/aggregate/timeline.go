@@ -98,7 +98,7 @@ func (p Params) cutAfter(t time.Time) time.Time {
 // onwards derived `09-13 05:00 → 09-15 05:00` where the whole stream derived
 // `09-12 05:00 → 09-14 05:00`. A Mac kept awake for longer than two days is all
 // it takes, which is why the callers widen the read until this returns true
-// (`cmd.samplesForWindow`).
+// (`query.Samples`).
 func StartsAfterABreak(samples []activity.Sample, p Params, loc *time.Location) bool {
 	// Judged on the segments as recorded, not as re-attributed. The head of a
 	// read truncates whatever span it lands in, so a long present can look short

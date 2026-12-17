@@ -56,6 +56,7 @@ active-lens report   [flags]       期間集計
 active-lens export   [flags]       生サンプルのエクスポート（--format csv|json）
 active-lens status   [--json]      デーモン状態・DBパス・直近サンプル
 active-lens doctor                 設定・シグナル・デーモンの健全性診断
+active-lens mcp                    記録を AI エージェントに読ませる（読み取り専用の MCP サーバー）
 active-lens install | uninstall    ログイン用 LaunchAgent の登録/解除
 active-lens version
 ```
@@ -216,6 +217,41 @@ active-lens export --format csv  --since 2026-07-01 > activity.csv
 active-lens export --format json --since 2026-07-01 > activity.json
 ```
 
+### MCP サーバー
+
+`active-lens mcp` で、記録をエージェントが stdio 経由で読めます
+（[ADR 0006](docs/ja/adr/0006-mcp-server.ja.md)）。エージェントが読んだ内容はモデルの
+提供者へ渡ります。登録する前に[プライバシー](#プライバシー)を読んでください。
+
+```bash
+claude mcp add active-lens -- active-lens mcp
+```
+
+クライアントの設定ファイルに書く場合は次のとおりです。デスクトップアプリはシェルの
+`PATH` を見ないことがあるので、フルパス（`which active-lens`）で書きます：
+
+```json
+{
+  "mcpServers": {
+    "active-lens": { "command": "/opt/homebrew/bin/active-lens", "args": ["mcp"] }
+  }
+}
+```
+
+| ツール | 答えるもの |
+|------|---------|
+| `get_now` | いまの状態、記録が動いているか、最も新しいセッションとその休憩 |
+| `get_report` | 期間（366 日まで）の合計。全体・日ごと・時間帯ごと |
+| `get_timeline` | 31 日までの勤務ログ。日ごとの開始・終了・セッション・休憩 |
+| `get_usage` | 説明書: 引数、日の数え方、誤りの表（操作時間そのものではない） |
+
+- **読むだけです。** サンプルの採取、ファイルの書き込み、通信はしません。書き込みを
+  禁じたサンドボックスの中でも動きます。記録するのは、これまでどおり daemon です。
+- 数字は、同じ設定での `now`・`report`・`timeline` と同じものです。`timeline --json` の
+  細かい区間は返しません。描画のためのもので、大きさの大半を占めるからです。
+- サンプルが届かなくなっているときや、記録が始まる前の期間を尋ねたときは、応答がそう
+  伝えます。
+
 ## 設定
 
 `~/Library/Application Support/active-lens/` に任意の `config.toml`
@@ -246,8 +282,14 @@ active-lens が読むのは次の 3 つだけです：
 - 画面がロック中か（真偽値）
 
 キーコード・座標・ウィンドウ/アプリ名・その他いかなる内容も読みも保存もしません。
-データベースにはタイムスタンプと 3 状態のラベルのみが入ります。データが端末外へ
-出ることはありません。
+データベースにはタイムスタンプと 3 状態のラベルのみが入ります。active-lens 自身が
+どこかへ送ることはありません。
+
+**`active-lens mcp` をエージェントに登録すると**、エージェントが読んだ内容は、その
+エージェントが使うモデルの提供者へ渡ります。渡るのは、尋ねた期間について、Mac の前に
+いた時刻と離れていた時刻、そして合計です。登録しなければ何も変わりません。キー入力・
+座標・アプリ名は、もともと記録していないので渡りません。どのツールを呼ばせるか、呼ぶ前に
+確認するかは、エージェント側の設定で決めます。
 
 ## 制限
 

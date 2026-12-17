@@ -33,6 +33,9 @@ Two-layer, like `claude-usage-lens` / `claude-usage-lens-gui`:
 - `core/store` — SQLite persistence of raw `(ts, state)` samples.
 - `core/aggregate` — pure attribution of sample intervals to states, split
   across day / hour-of-day buckets. Gap beyond `max_gap` → away (system asleep).
+- `core/query` — windows, the read around them, and the answers of `now` /
+  `report` / `timeline` (CLI + MCP).
+- `internal/mcpserver` — the read-only MCP tools (ADR 0006).
 - `core/config` — minimal hand-rolled TOML (no external dep).
 - `core/platform` — config/data paths + launchd LaunchAgent (resident daemon:
   `RunAtLoad`+`KeepAlive`, no `StartInterval`).
@@ -42,6 +45,8 @@ Two-layer, like `claude-usage-lens` / `claude-usage-lens-gui`:
 
 - **Privacy**: only elapsed-idle time and two presence booleans are ever read;
   nothing about *what* was done is stored. No network access, no permissions.
+  `mcp` hands the record to an agent over stdio; README "Privacy" says where it
+  goes from there.
 - **Raw samples are the source of truth**; thresholds/gap are applied at
   aggregation time, so history can be re-aggregated under new settings.
 - **Resident daemon** (not `StartInterval`) because the cadence is sub-minute.

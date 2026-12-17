@@ -6,6 +6,15 @@ All notable changes to active-lens are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`active-lens mcp`: an MCP server that lets an agent read the record** over
+  stdio (ADR 0006). `get_now` gives the current state and session, `get_report`
+  totals a period of up to 366 days by day and hour, `get_timeline` gives the
+  work log of up to 31 days, and `get_usage` is the manual. It only reads: it
+  takes no sample, creates and changes no file, and makes no connection. What
+  an agent reads goes to its model's provider — see "Privacy" in the README.
+
 ### Fixed
 
 - **A `storage.db_path` holding a `?` is now used as written.** The path went

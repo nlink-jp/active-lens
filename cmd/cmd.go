@@ -22,6 +22,7 @@ Commands:
   export  [flags]        Export raw samples (--format csv|json)
   status                 Show daemon state, DB path, and last sample
   doctor                 Diagnose config, signals, and daemon health
+  mcp                    Serve the record to an AI agent over stdio (read-only MCP server)
   install                Register the login-time LaunchAgent (auto-start)
   uninstall              Remove the LaunchAgent
   version                Print the version
@@ -57,6 +58,8 @@ func Execute(version string) {
 		err = runStatus(rest)
 	case "doctor":
 		err = runDoctor(rest)
+	case "mcp":
+		err = runMCP(rest, version)
 	case "install":
 		err = runInstall(rest)
 	case "uninstall":

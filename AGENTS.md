@@ -27,14 +27,16 @@ main.go                 version wiring -> cmd.Execute
 cmd/                    dispatcher + subcommands
   cmd.go                Execute(): command routing + usage
   commands.go           daemon/now/today/timeline/report/export/status/doctor/install/uninstall
-  report.go             PURE: buildReport, buildTimeline, buildNow, JSON + human formatting
+  report.go             the range flags + human formatting
+  mcp.go                mcp: wires internal/mcpserver to stdio
 core/
   signal/               cgo CoreGraphics bridge behind the Sampler interface
     signal_darwin.go     the cgo impl (idle/display/lock)
     signal_other.go      non-darwin stub (ErrUnsupported)
   activity/             State enum + pure Classify(snapshot, threshold)
   sampler/              resident daemon loop (injectable sampler/recorder/clock)
-  store/                SQLite (modernc.org/sqlite, pure-Go) raw sample store
+  store/                SQLite (modernc.org/sqlite, pure-Go) raw sample store;
+                        view.go = View, the read-only way in for the MCP server
   aggregate/            PURE interval attribution -> Totals / ByDay / ByHourOfDay;
                         timeline.go = Segments -> Sessions -> per-logical-day
                         DayTimeline (work markers, breaks, blocks);
@@ -42,8 +44,13 @@ core/
                         Segments is the ONE attribution every aggregation reads
                         (idle before a lasting away -> away, ADR 0003; a
                         brief visit between two breaks -> away, ADR 0004)
+  query/                what now/report/timeline ask, for the CLI and the MCP server:
+                        window.go (logical days, months), read.go (Samples, the
+                        widening read), report/timeline/now.go (BuildX; the JSON
+                        tags are the --json contract with the GUI)
   config/               minimal hand-rolled TOML (no external dep)
   platform/             config/data paths + launchd LaunchAgent scheduler
+internal/mcpserver/     the four read-only MCP tools + usage.md, their manual
 ```
 
 ## Design invariants / gotchas
@@ -73,11 +80,11 @@ core/
   long absence. Whether it bites depends on the sampling tick's phase, so it
   fails silently — the regression tests pin several phases on purpose.
 - **A derivation reads further back than it displays, and widens until it finds
-  a break.** `timeline` and `now` both go through `samplesForWindow`, which
-  starts at `since - lookback(cfg)` (48h + session_gap) and keeps widening by
+  a break.** `timeline` and `now` both go through `query.Samples`, which
+  starts at `since - Lookback(cfg)` (48h + session_gap) and keeps widening by
   48h until the stream begins after an away span of at least `session_gap`
-  (`aggregate.StartsAfterABreak`), capped at `maxLookback` (14 days, and the cap
-  is reported on stderr). `buildTimeline` emits only in-range days and counts
+  (`aggregate.StartsAfterABreak`), capped at `MaxLookback` (14 days, and the cap
+  is reported on stderr, or in the MCP answer's `note`). `BuildTimeline` emits only in-range days and counts
   only in-range samples. Querying exactly `[since, until]` makes a window's
   oldest day disagree with the same day in a wider window.
   - **48h + session_gap is enough for one session and not for a chain of them.**
@@ -88,7 +95,7 @@ core/
     of unbroken activity: from a window offset of 71.5h onwards the window's
     session came out `09-13 05:00 → 09-15 05:00` where the whole stream gave
     `09-12 05:00 → 09-14 05:00`. A Mac kept awake for more than two days is all
-    it takes. `cmd.TestSamplesForWindowDoNotDependOnWhereTheReadBegins` sweeps
+    it takes. `query.TestSamplesForWindowDoNotDependOnWhereTheReadBegins` sweeps
     the phases, because which ones bite depends on where the read lands in the
     day.
 - **Every aggregation reads `aggregate.Segments`.** Totals (`Range` / `ByDay` /
@@ -97,7 +104,7 @@ core/
   disagree. The exception is deliberate: `StartsAfterABreak` reads
   `rawSegments`, because the head of a read truncates a present, and a truncated
   present re-counted as away can fuse into a session gap that is not there.
-- **`samplesForWindow` reads past `until` as well as before `since`.** A session
+- **`query.Samples` reads past `until` as well as before `since`.** A session
   is filed whole under the day it began, so a read that stopped at `until` cut a
   session still running there and made a day's figures depend on the `--until`
   asked for. The rules that look at the away *after* a span need that read too.
@@ -121,9 +128,9 @@ core/
   change part-way through an hour (Chatham, at :45). Every offset in use is a
   multiple of fifteen minutes, so every local hour start and clock change falls
   on a quarter.
-- **`--month` is the logical day's month** (`resolveThisMonth`), and
-  `--last-month` is the one before it (`resolveLastMonth`, built from
-  `resolveThisMonth`'s start so the two never disagree about "current"); both go
+- **`--month` is the logical day's month** (`query.ThisMonth`), and
+  `--last-month` is the one before it (`query.LastMonth`, built from
+  `ThisMonth`'s start so the two never disagree about "current"); both go
   through `monthWindow`. It starts at
   `day_start_hour` on the 1st and takes its month from `LogicalDayStart(now)`,
   not from the wall clock: before `day_start_hour` on the 1st the previous month
@@ -131,6 +138,17 @@ core/
   arithmetic (ADR 0001); `--month` refuses `--since` / `--until` / `--days`
   rather than letting one win; `--last-month` likewise, and the two refuse each
   other.
+- **A day boundary comes from `aggregate.DayStart` / `AddDays`, never from
+  `time.Date` or `AddDate`.** Where the clocks skip `day_start_hour`, `time.Date`
+  answers an hour off, possibly in the day before; `boundaryAfter` then found
+  itself and `timeline` never returned. The same goes for reading a date: parse
+  it without a zone (`query.ParseDay`), since midnight may not exist there.
+- **The MCP server only reads** (ADR 0006). It goes through `store.View`, never
+  `store.Open` (which creates, migrates and chmods), and takes no signal. It
+  opens the config and the DB per call. A new tool error needs a code in
+  `codes.go` and a row in `usage.md`; `usage_test.go` holds the two together,
+  with every argument and answer field. Durations are seconds and times RFC 3339
+  there: the CLI's `HH:MM` drops the date a session ran into.
 - **An unknown config key is an error.** A misspelt key used to be skipped,
   leaving a rule on at its default when the user had written it off.
 - **`present` never times out.** `Classify` returns `present` for as long as the

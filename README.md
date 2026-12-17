@@ -57,6 +57,7 @@ active-lens report   [flags]       Aggregate a date range
 active-lens export   [flags]       Export raw samples (--format csv|json)
 active-lens status   [--json]      Daemon state, DB path, last sample
 active-lens doctor                 Diagnose config, signals, daemon health
+active-lens mcp                    Serve the record to an AI agent (read-only MCP server)
 active-lens install | uninstall    Register / remove the login LaunchAgent
 active-lens version
 ```
@@ -230,6 +231,43 @@ active-lens export --format csv  --since 2026-07-01 > activity.csv
 active-lens export --format json --since 2026-07-01 > activity.json
 ```
 
+### MCP server
+
+`active-lens mcp` lets an agent read the record over stdio
+([ADR 0006](docs/en/adr/0006-mcp-server.md)). Read [Privacy](#privacy) before
+you register it: what the agent reads goes to its model's provider.
+
+```bash
+claude mcp add active-lens -- active-lens mcp
+```
+
+Or in a client's configuration — a desktop app may not search your shell's
+`PATH`, so give the full path (`which active-lens`):
+
+```json
+{
+  "mcpServers": {
+    "active-lens": { "command": "/opt/homebrew/bin/active-lens", "args": ["mcp"] }
+  }
+}
+```
+
+| Tool | Answers |
+|------|---------|
+| `get_now` | The current state, whether recording is running, the latest session and its breaks |
+| `get_report` | Totals of a period (up to 366 days) in all, per day and per hour of the day |
+| `get_timeline` | The work log of up to 31 days: each day's start, end, sessions and breaks |
+| `get_usage` | The manual: every argument, how days are counted, the error table (not the time spent) |
+
+- **It only reads.** It takes no sample, writes no file and makes no
+  connection, and it works inside a sandbox that forbids writing. Recording is
+  the daemon's, as before.
+- The figures are the ones `now`, `report` and `timeline` print, under the same
+  settings. The fine-grained spans of `timeline --json` are left out: they are
+  for drawing, and make up most of its size.
+- An answer says when samples have stopped arriving, or when the period begins
+  before the record does.
+
 ## Configuration
 
 Optional `config.toml` in `~/Library/Application Support/active-lens/`
@@ -261,7 +299,14 @@ active-lens reads only:
 
 No key codes, no coordinates, no window/app titles, no content of any kind is
 read or stored. The database holds only timestamps and one of three state
-labels. Nothing leaves your machine.
+labels. active-lens itself sends nothing anywhere.
+
+**If you register `active-lens mcp` with an agent**, what that agent reads goes
+to the provider of the model it runs on: the times at which you were at your
+Mac and away from it, and the totals — for the period it asked about. Without
+registering it, nothing changes. Keys, coordinates and app names cannot be in
+it, since they are never recorded. Which tools the agent may call, and whether
+it asks you first, is set in the agent.
 
 ## Limitations
 
