@@ -141,7 +141,8 @@ internal/mcpserver/     the four read-only MCP tools + usage.md, their manual
 - **A day boundary comes from `aggregate.DayStart` / `AddDays`, never from
   `time.Date` or `AddDate`.** Where the clocks skip `day_start_hour`, `time.Date`
   answers an hour off, possibly in the day before; `boundaryAfter` then found
-  itself and `timeline` never returned. The same goes for reading a date: parse
+  itself and `timeline` never returned. Nor is the date of a day's first instant
+  its name (Greenland skips 23:00 to 24:00): ask `LogicalDate`. The same goes for reading a date: parse
   it without a zone (`query.ParseDay`), since midnight may not exist there.
 - **The MCP server only reads** (ADR 0006). It goes through `store.View`, never
   `store.Open` (which creates, migrates and chmods), and takes no signal. It

@@ -39,7 +39,7 @@ func Dates(since, until time.Time, loc *time.Location, dayStartHour int) []strin
 	end := aggregate.LogicalDayStart(until.Add(-time.Nanosecond).In(loc), dayStartHour)
 	var out []string
 	for d := start; !d.After(end); d = aggregate.AddDays(d, 1, dayStartHour) {
-		out = append(out, d.Format("2006-01-02"))
+		out = append(out, aggregate.LogicalDate(d, dayStartHour))
 	}
 	return out
 }
@@ -55,7 +55,7 @@ func LastDays(now time.Time, n, dayStartHour int) (since, until time.Time) {
 // you are still in the last logical day of the previous month, so that month is
 // the one reported. Pure; now is injected so the boundary can be tested.
 func ThisMonth(now time.Time, dayStartHour int) (since, until time.Time) {
-	y, m, _ := aggregate.LogicalDayStart(now, dayStartHour).Date()
+	y, m, _ := aggregate.LogicalDay(now, dayStartHour)
 	return aggregate.DayStart(y, m, 1, dayStartHour, now.Location()), now
 }
 
@@ -65,6 +65,6 @@ func ThisMonth(now time.Time, dayStartHour int) (since, until time.Time) {
 // the one reported. Pure.
 func LastMonth(now time.Time, dayStartHour int) (since, until time.Time) {
 	thisMonth, _ := ThisMonth(now, dayStartHour)
-	y, m, _ := thisMonth.Date()
+	y, m, _ := aggregate.LogicalDay(now, dayStartHour)
 	return aggregate.DayStart(y, m-1, 1, dayStartHour, now.Location()), thisMonth
 }

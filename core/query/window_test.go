@@ -1,6 +1,7 @@
 package query
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -64,5 +65,19 @@ func TestWindowInTheFirstSecondOfADay(t *testing.T) {
 	}
 	if tl := BuildTimeline(nil, since, until, aggregate.Params{DayStartHour: 4}, time.UTC); tl.Until != "2026-07-09" || len(tl.Days) != 1 {
 		t.Errorf("timeline until %s with %d days, want the one day 2026-07-09", tl.Until, len(tl.Days))
+	}
+}
+
+// The day that starts at 23:00 on the Saturday Greenland skips that hour begins
+// at Sunday's midnight. It is still Saturday's.
+func TestDates_ADayThatBeginsOnTheNextDate(t *testing.T) {
+	loc, err := time.LoadLocation("America/Nuuk")
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	since, _ := ParseDay("2026-03-27", loc, 23)
+	until, _ := ParseDay("2026-03-30", loc, 23)
+	if got := strings.Join(Dates(since, until, loc, 23), " "); got != "2026-03-27 2026-03-28 2026-03-29" {
+		t.Errorf("dates = %s", got)
 	}
 }

@@ -500,31 +500,39 @@ func DayStart(y int, m time.Month, d, dayStartHour int, loc *time.Location) time
 	return t
 }
 
-// AddDays returns the start of the logical day n days after the one t's local
-// date names. t is the start of a day; adding to the instant instead would
-// carry the odd hour of a day that began at a clock change into the next.
-func AddDays(t time.Time, n, dayStartHour int) time.Time {
+// LogicalDay names the logical day containing t. The day's name is not the date
+// of the instant it begins: a day that starts at 23:00, on the Saturday
+// Greenland skips that hour, begins at Sunday's midnight.
+func LogicalDay(t time.Time, dayStartHour int) (int, time.Month, int) {
 	y, m, d := t.Date()
+	if t.Before(DayStart(y, m, d, dayStartHour, t.Location())) {
+		return time.Date(y, m, d-1, 0, 0, 0, 0, time.UTC).Date()
+	}
+	return y, m, d
+}
+
+// LogicalDate is the "YYYY-MM-DD" key of the logical day containing t.
+func LogicalDate(t time.Time, dayStartHour int) string {
+	y, m, d := LogicalDay(t, dayStartHour)
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+}
+
+// AddDays returns the start of the logical day n days after the one containing
+// t. Adding to the instant instead would carry the odd hour of a day that began
+// at a clock change into the next.
+func AddDays(t time.Time, n, dayStartHour int) time.Time {
+	y, m, d := LogicalDay(t, dayStartHour)
 	return DayStart(y, m, d+n, dayStartHour, t.Location())
 }
 
 // LogicalDayStart returns the instant the logical day containing t begins.
 func LogicalDayStart(t time.Time, dayStartHour int) time.Time {
-	start := AddDays(t, 0, dayStartHour)
-	if t.Before(start) {
-		return AddDays(t, -1, dayStartHour)
-	}
-	return start
-}
-
-// LogicalDate is the "YYYY-MM-DD" key of the logical day containing t.
-func LogicalDate(t time.Time, dayStartHour int) string {
-	return LogicalDayStart(t, dayStartHour).Format("2006-01-02")
+	return AddDays(t, 0, dayStartHour)
 }
 
 // boundaryAfter returns the first logical day boundary strictly after t.
 func boundaryAfter(t time.Time, dayStartHour int) time.Time {
-	return AddDays(LogicalDayStart(t, dayStartHour), 1, dayStartHour)
+	return AddDays(t, 1, dayStartHour)
 }
 
 // secondBoundaryAfter returns the boundary one logical day past boundaryAfter(t).

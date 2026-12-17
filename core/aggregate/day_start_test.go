@@ -12,7 +12,8 @@ import (
 // exactly one logical day.
 func TestDayStart_EveryDateBeginsOnce(t *testing.T) {
 	for _, name := range []string{"America/New_York", "Europe/Berlin", "America/Santiago",
-		"America/Havana", "Australia/Lord_Howe", "Pacific/Chatham", "Asia/Tokyo"} {
+		"America/Havana", "Australia/Lord_Howe", "Pacific/Chatham", "Asia/Tokyo",
+		"America/Nuuk"} { // skips 23:00 to 24:00, so a day that starts at 23 begins on the next date
 		loc, err := time.LoadLocation(name)
 		if err != nil {
 			t.Skip("no tzdata")
