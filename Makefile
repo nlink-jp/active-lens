@@ -18,14 +18,14 @@ NOTARY_PROFILE    ?= nlink-jp-notary
 ## build: compile the binary into dist/ (never use `go build` directly)
 build:
 	@mkdir -p $(DIST_DIR)
-	go build $(LDFLAGS) -o $(DIST_DIR)/$(BINARY) .
+	go build -trimpath $(LDFLAGS) -o $(DIST_DIR)/$(BINARY) .
 	@scripts/codesign-darwin.sh $(DIST_DIR)/$(BINARY) "$(CODESIGN_IDENTITY)"
 
 ## build-all: build the release binary (darwin/arm64; cgo requires the native
 ## toolchain, and the tool is Apple-Silicon only).
 build-all:
 	@mkdir -p $(DIST_DIR)
-	GOARCH=arm64 go build $(LDFLAGS) -o $(DIST_DIR)/$(BINARY)-darwin-arm64 .
+	GOARCH=arm64 go build -trimpath $(LDFLAGS) -o $(DIST_DIR)/$(BINARY)-darwin-arm64 .
 	@scripts/codesign-darwin.sh $(DIST_DIR)/$(BINARY)-darwin-arm64 "$(CODESIGN_IDENTITY)" "$(BINARY)"
 
 ## vuln: known vulnerabilities in the modules and the standard library this
@@ -76,6 +76,7 @@ verify-release:
 		fi; \
 		rm -rf "$$tmp"; \
 		exit $$rc
+	@scripts/verify-build-paths.py "$(DIST_DIR)" "$(VERSION)"
 	@echo "verify-release: OK ($(VERSION), notarized, unpacks, runs, reports its version)"
 
 ## test: run all tests
